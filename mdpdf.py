@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 import argparse
 import html
+import os
+import stat
+import tempfile
 import re
 from pathlib import Path
 
@@ -70,6 +73,30 @@ def render_pdf(html_path: Path, pdf_path: Path):
         browser.close()
 
 
+def check_output(source: Path, output: Path, overwrite: bool):
+    if source.resolve() == output.resolve():
+        raise ValueError("Output cannot be the input file")
+    try:
+        mode = output.lstat().st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(mode):
+        raise ValueError("Output must not be a symlink or special file")
+    if source.samefile(output):
+        raise ValueError("Output cannot be an alias of the input file")
+    if not overwrite:
+        raise FileExistsError(f"Output exists: {output}; use --overwrite to replace it")
+
+
+def publish_output(source: Path, staged: Path, output: Path, overwrite: bool):
+    check_output(source, output, overwrite)
+    if overwrite:
+        os.replace(staged, output)
+    else:
+        # A concurrent writer cannot be clobbered between checking and publishing.
+        os.link(staged, output)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Markdown + LaTeX -> styled PDF study guide")
     ap.add_argument("input", type=Path)
@@ -77,6 +104,7 @@ def main():
     ap.add_argument("-t", "--title")
     ap.add_argument("-s", "--subtitle", default="Notes, definitions, worked examples and exam patterns.")
     ap.add_argument("--html-only", action="store_true")
+    ap.add_argument("--overwrite", action="store_true", help="Replace an existing regular output file")
     a = ap.parse_args()
 
     src = a.input.read_text(encoding="utf-8")
@@ -85,13 +113,20 @@ def main():
     if m and not a.title:
         src = src[m.end():]
     out = a.output or a.input.with_suffix(".pdf")
-    html_path = out.with_suffix(".html")
-    html_path.write_text(build_html(src, title, a.subtitle), encoding="utf-8")
     if a.html_only:
-        print(html_path)
-        return
-    render_pdf(html_path, out)
-    html_path.unlink()
+        out = out.with_suffix(".html")
+    try:
+        check_output(a.input, out, a.overwrite)
+        with tempfile.TemporaryDirectory(prefix=".mdpdf-", dir=out.parent) as work:
+            html_path = Path(work) / "document.html"
+            html_path.write_text(build_html(src, title, a.subtitle), encoding="utf-8")
+            staged = html_path
+            if not a.html_only:
+                staged = Path(work) / "document.pdf"
+                render_pdf(html_path, staged)
+            publish_output(a.input, staged, out, a.overwrite)
+    except (OSError, ValueError) as exc:
+        ap.error(str(exc))
     print(out)
 
 

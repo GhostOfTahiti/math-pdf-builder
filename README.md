@@ -17,10 +17,14 @@ playwright install chromium
 ## Usage
 
 ```bash
-python mdpdf.py examples/discrete-math.md
+python mdpdf.py examples/discrete-math.md -o study-guide.pdf
 python mdpdf.py notes.md -o guide.pdf -t "Linear Algebra" -s "Minor prep"
 python mdpdf.py notes.md --html-only
 ```
+
+Existing PDF or HTML outputs are refused by default. Add `--overwrite` to replace an existing regular output file explicitly. The input itself, its hard links, and output symlinks are always refused, even with `--overwrite`. PDF generation uses a private temporary HTML file and leaves any existing neighboring HTML file untouched.
+
+Run the offline output-safety tests with `python -m unittest -v test_mdpdf_safety`.
 
 The first `# Heading` becomes the cover title. Every `## Heading` goes into the contents page.
 
